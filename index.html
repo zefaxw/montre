@@ -1,0 +1,46 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Ma montre – Salle</title>
+<style>
+:root{--bg:#f5f5f7;--c:#fff;--t:#111;--a:#5b4bdb;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--c:#1c1c1e;--t:#f5f5f7;--a:#8f82ff}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--t);font-family:-apple-system,sans-serif;text-align:center}
+section{background:var(--c);border-radius:16px;padding:12px;margin:0 auto 12px;max-width:420px}
+button{font:inherit;font-size:1.05rem;border:0;border-radius:12px;padding:12px 16px;margin:4px;background:var(--a);color:#fff}
+#t{font-size:4.5rem;font-variant-numeric:tabular-nums}#n{font-size:2.5rem}#log{font:12px monospace;word-break:break-all;opacity:.7}
+</style></head><body>
+<section><button id="co">Connecter la montre</button><div id="st">Non connectée</div></section>
+<section><div>Séries</div><div id="n">0</div><button id="zero">Remettre à zéro</button></section>
+<section><div id="t">0:00</div><div>Série finie ? Lance le repos :</div>
+<button data-s="60">1 min</button><button data-s="90">1 min 30</button><button data-s="120">2 min</button><button data-s="180">3 min</button><button id="stop">Annuler</button></section>
+<section><button id="vib">Tester la vibration</button><button id="time">Régler l’heure</button><button id="sit">Couper le rappel « bouge »</button><button id="hr">Couper le cardio en continu</button></section>
+<section id="log">Journal</section>
+<script>
+const $=i=>document.getElementById(i),U=n=>`0000${n}-0000-1000-8000-00805f9b34fb`;
+let w=null,dev=null,q=Promise.resolve(),end=0,n=0,lock=null;
+const hex=a=>[...a].map(x=>x.toString(16).padStart(2,'0')).join(' ');
+const log=m=>{$('log').textContent=m+' | '+$('log').textContent.slice(0,300)};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function send(b){q=q.then(async()=>{if(!w){log('Connecte d’abord la montre');return}
+ await w.writeValue(new Uint8Array(b));log('→ '+hex(b));await sleep(400)}).catch(e=>log('Erreur : '+e.message));return q}
+function setTime(){const d=new Date(),y=d.getFullYear();return send([0xA3,y>>8,y&255,d.getMonth()+1,d.getDate(),d.getHours(),d.getMinutes(),d.getSeconds()])}
+async function buzz(){await send([0xAB,0,0,0,1,2,7,1]);await sleep(1500);await send([0xAB,0,0,0,0,0,0,0])}
+$('co').onclick=async()=>{try{
+ dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'H1'}],optionalServices:[U('55ff'),U('180f')]});
+ dev.addEventListener('gattserverdisconnected',()=>{w=null;$('st').textContent='Déconnectée'});
+ const g=await dev.gatt.connect(),s=await g.getPrimaryService(U('55ff'));
+ const r=await s.getCharacteristic(U('33f2'));
+ r.addEventListener('characteristicvaluechanged',e=>log('← '+hex(new Uint8Array(e.target.value.buffer))));
+ await r.startNotifications();w=await s.getCharacteristic(U('33f1'));
+ $('st').textContent='Connectée';
+ try{const b=await(await(await g.getPrimaryService(U('180f'))).getCharacteristic(U('2a19'))).readValue();$('st').textContent='Connectée – batterie '+b.getUint8(0)+' %'}catch(e){}
+}catch(e){log('Connexion : '+e.message)}};
+$('vib').onclick=buzz;$('time').onclick=setTime;
+$('sit').onclick=()=>send([0xD3,0,60,2,3,1,0,9,0,18,0,0]);
+$('hr').onclick=()=>send([0xF7,2]);
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=async()=>{end=Date.now()+b.dataset.s*1000;$('n').textContent=++n;
+ try{lock=await navigator.wakeLock.request('screen')}catch(e){}});
+$('stop').onclick=()=>{end=0;$('t').textContent='0:00'};
+$('zero').onclick=()=>{n=0;$('n').textContent=0};
+setInterval(()=>{if(!end)return;const s=Math.max(0,Math.ceil((end-Date.now())/1000));
+ $('t').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+ if(!s){end=0;lock&&lock.release();buzz()}},250);
+</script></body></html>
